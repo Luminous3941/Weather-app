@@ -3,7 +3,7 @@ const headers = { Accept: 'application/json', 'User-Agent': 'WeatherAtlas/1.0' }
 
 async function reports(params) {
   const query = new URLSearchParams({ format: 'json', ...params });
-  const response = await fetch(endpoint + '?' + query, { headers, signal: AbortSignal.timeout(8000) });
+  const response = await fetch(endpoint + '?' + query, { headers, signal: AbortSignal.timeout(10000) });
   if (response.status === 204) return [];
   if (!response.ok) throw new Error('Weather station service unavailable');
   const data = await response.json();
@@ -44,7 +44,7 @@ module.exports = async function observations(req, res) {
       : east > 180
         ? [[south, west, north, 180], [south, -180, north, east - 360]]
         : [[south, west, north, east]];
-    const nearby = (await Promise.all(boxes.map(box => reports({ bbox: box.join(',') })))).flat();
+    const nearby = (await Promise.all(boxes.map(box => reports({ bbox: box.map(value => value.toFixed(4)).join(',') })))).flat();
     const latest = nearby.filter(item => Number.isFinite(item.lat) && Number.isFinite(item.lon) && /^[A-Z0-9]{4}$/.test(item.icaoId))
       .map(item => ({ item, km: distance(latitude, longitude, item) }))
       .sort((a, b) => a.km - b.km || b.item.obsTime - a.item.obsTime)[0];
