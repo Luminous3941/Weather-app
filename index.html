@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101926">
+<title>Weather Atlas</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#eef5f8;background:#101926;color-scheme:dark;--muted:#adbdcc;--panel:#192638;--line:#34465a;--accent:#8ae4d0}
+*{box-sizing:border-box}body{margin:0}main,footer{width:min(75rem,calc(100% - 2rem));margin:auto}main{padding:2rem 0 1rem}header{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem}.brand{font-size:1.4rem;font-weight:800;letter-spacing:-.04em}.brand span{color:var(--accent)}form,.toolbar{display:flex;gap:.5rem;flex-wrap:wrap}form{flex:1;justify-content:flex-end}input,button{font:inherit;border:1px solid var(--line);border-radius:.55rem;padding:.6rem .8rem;background:#182536;color:inherit;min-height:44px}input{width:min(100%,19rem)}button{cursor:pointer;font-weight:650}button[aria-pressed=true],form button{background:var(--accent);color:#102822;border-color:var(--accent)}button:disabled{opacity:.55;cursor:wait}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.search-results{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem}.search-results:empty{display:none}.status{color:var(--muted);min-height:1.5rem;margin:.25rem 0 .7rem}.hero{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1rem;padding:clamp(1.25rem,4vw,3rem);border-radius:1.25rem;background:radial-gradient(ellipse at 90% 15%,#285674,transparent 67%),#213449;border:1px solid var(--line)}h1,h2,p{margin:0}h1{font-size:clamp(1.6rem,4vw,2.65rem);line-height:1.1;letter-spacing:-.05em}.muted{color:var(--muted)}.degree{font-size:clamp(3rem,8.5vw,6rem);line-height:1.2;letter-spacing:-.07em;font-weight:680}.weather-icon{font-size:clamp(3.5rem,11vw,8rem);line-height:1.25}.condition{font-size:1.1rem;font-weight:700}.hero .muted{margin-top:.4rem}.section-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.7rem;margin:1.6rem 0 .8rem}h2{font-size:1.2rem}.grid{display:grid;gap:.65rem}.forecast{grid-template-columns:repeat(7,minmax(0,1fr))}.highlights{grid-template-columns:repeat(3,minmax(0,1fr))}.card{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1rem;min-width:0}.forecast .card{text-align:center}.day{font-weight:700}.small-icon{display:block;font-size:1.8rem;margin:.35rem 0}.metric{font-size:1.5rem;font-weight:700;display:block;margin-top:.35rem}.card p{font-size:.9rem}.forecast strong,.forecast .muted{white-space:nowrap}footer{padding:0 0 1.5rem;color:var(--muted);font-size:.875rem}a{color:var(--accent)}[hidden]{display:none!important}
+@media(max-width:800px){.forecast{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:540px){form{justify-content:flex-start;flex-basis:100%;flex-wrap:nowrap}input{flex:1;min-width:0}.forecast{grid-template-columns:repeat(2,minmax(0,1fr))}.highlights{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{grid-template-columns:minmax(0,1fr) auto}.metric{font-size:1.2rem}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand">Weather <span>Atlas</span></div><form id="search"><input id="city" aria-label="City name" placeholder="Search for a city" minlength="2" required><button>Search</button></form></header>
+<div id="matches" class="search-results" aria-label="Matching cities"></div>
+<p id="status" class="status" role="status" aria-live="polite"></p>
+<section class="hero" aria-labelledby="place">
+<div><h1 id="place">Lagos, Nigeria</h1><p id="updated" class="muted"></p><p id="temperature" class="degree">—</p><p id="condition" class="condition"></p><p id="station" class="muted"></p></div>
+<span class="weather-icon" id="hero-icon" aria-hidden="true">🌤️</span>
+</section>
+<div class="section-head"><h2>Recent observations</h2><div class="toolbar"><button id="celsius" aria-pressed="true">°C</button><button id="fahrenheit" aria-pressed="false">°F</button></div></div>
+<div id="forecast" class="grid forecast"></div>
+<div class="section-head"><h2>Station measurements</h2><button id="refresh">Refresh</button></div>
+<div id="highlights" class="grid highlights"></div>
+</main>
+<footer>Station observations from the <a href="https://aviationweather.gov/data/api/">Aviation Weather Center</a>. City search by <a href="https://open-meteo.com/">Open-Meteo</a>. Weather may differ from the city centre.</footer>
+<script>
+const searchApi = 'https://geocoding-api.open-meteo.com/v1/search';
+const get = id => document.getElementById(id);
+const state = { place: { name: 'Lagos', country: 'Nigeria', latitude: 6.5244, longitude: 3.3792, timezone: 'Africa/Lagos' }, data: null, unit: 'C' };
+let weatherRequest;
+let searchRequest;
+function setText(id, value) { get(id).textContent = value; }
+function cityName(place) { return [...new Set([place.name, place.admin1, place.country].filter(Boolean))].join(', '); }
+function node(tag, value, className) {
+  const item = document.createElement(tag);
+  item.textContent = value;
+  if (className) item.className = className;
+  return item;
+}
+function conditions(report) {
+  const code = report.wxString || '';
+  if (/TS/.test(code)) return ['⛈️', 'Thunderstorms'];
+  if (/SN/.test(code)) return ['❄️', 'Snow'];
+  if (/RA|DZ/.test(code)) return ['🌧️', 'Rain'];
+  if (/FG|BR|HZ|FU|DU/.test(code)) return ['🌫️', /FG|BR/.test(code) ? 'Fog or mist' : 'Haze or reduced visibility'];
+  if (code) return ['🌡️', 'Reported weather: ' + code];
+  if (report.cover === 'OVC' || report.cover === 'BKN') return ['☁️', 'Cloudy'];
+  if (report.cover === 'FEW' || report.cover === 'SCT') return ['🌤️', 'Partly cloudy'];
+  if (['CLR', 'SKC', 'NSC', 'NCD'].includes(report.cover)) return ['☀️', 'Clear skies'];
+  return ['🌡️', 'Cloud cover unavailable'];
+}
+function temperature(value) { return Number.isFinite(value) ? Math.round(state.unit === 'F' ? value * 1.8 + 32 : value) + '°' + state.unit : '—'; }
+function metric(value, suffix, decimals = 0) { return Number.isFinite(value) ? value.toFixed(decimals) + suffix : '—'; }
+function localTime(epoch, withDate = false) {
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: state.place.timezone || 'UTC',
+    ...(withDate ? { weekday:'short', month:'short', day:'numeric' } : {}),
+    hour:'numeric', minute:'2-digit', timeZoneName:'short'
+  }).format(epoch * 1000);
+}
+function render() {
+  get('celsius').setAttribute('aria-pressed', state.unit === 'C');
+  get('fahrenheit').setAttribute('aria-pressed', state.unit === 'F');
+  if (!state.data) return;
+  const { station, name, distanceKm, observations } = state.data;
+  const current = observations[0];
+  const [icon, description] = conditions(current);
+  const age = Math.max(0, Math.floor((Date.now() / 1000 - current.obsTime) / 60));
+  setText('place', cityName(state.place));
+  setText('updated', 'Observed ' + localTime(current.obsTime, true) + (age >= 120 ? ' · Report over 2 hours old' : ''));
+  setText('temperature', temperature(current.temp));
+  setText('condition', description);
+  setText('hero-icon', icon);
+  setText('station', (name || station) + ' · ' + station + ' · ' + distanceKm + ' km away');
+  get('forecast').replaceChildren(...observations.slice(0, 7).map(report => {
+    const card = node('article', '', 'card');
+    const [symbol, description] = conditions(report);
+    const pictogram = node('span', symbol, 'small-icon');
+    pictogram.setAttribute('role', 'img');
+    pictogram.setAttribute('aria-label', description);
+    card.append(node('p', localTime(report.obsTime), 'day'), pictogram, node('strong', temperature(report.temp)));
+    return card;
+  }));
+  const visibility = typeof current.visib === 'string' && current.visib.endsWith('+')
+    ? metric(Number.parseFloat(current.visib) * 1.609344, '+ km', 1) : metric(current.visib * 1.609344, ' km', 1);
+  const details = [
+    ['Wind speed', current.wspd == null ? '—' : metric(current.wspd * 1.852, ' km/h', 1)],
+    ['Wind direction', current.wdir === 'VRB' ? 'Variable' : metric(current.wdir, '°')],
+    ['Visibility', current.visib == null ? '—' : visibility],
+    ['Dew point', temperature(current.dewp)],
+    ['Pressure (QNH)', metric(current.altim, ' hPa')],
+    ['Wind gust', current.wgst == null ? '—' : metric(current.wgst * 1.852, ' km/h', 1)],
+  ];
+  get('highlights').replaceChildren(...details.map(([label, value]) => {
+    const card = node('article', '', 'card');
+    card.append(node('p', label, 'muted'), node('strong', value, 'metric'));
+    return card;
+  }));
+}
+async function request(url, params, signal) {
+  const response = await fetch(url + '?' + new URLSearchParams(params), { signal });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'The service could not respond.');
+  return data;
+}
+async function load(place = state.place) {
+  weatherRequest?.abort();
+  const controller = new AbortController();
+  weatherRequest = controller;
+  setText('status', 'Finding station observations for ' + cityName(place) + '…');
+  get('refresh').disabled = true;
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const data = await request('/api/observations', { lat:place.latitude, lon:place.longitude }, controller.signal);
+    if (weatherRequest !== controller) return;
+    if (!data.observations?.length) throw new Error('No recent station observations are available.');
+    Object.assign(state, { place, data });
+    render();
+    setText('status', '');
+  } catch (error) {
+    if (weatherRequest === controller) setText('status', cityName(place) + ': ' + (error.name === 'AbortError' ? 'The request timed out.' : error.message));
+  } finally {
+    clearTimeout(timeout);
+    if (weatherRequest === controller) get('refresh').disabled = false;
+  }
+}
+get('search').addEventListener('submit', async event => {
+  event.preventDefault();
+  const name = get('city').value.trim();
+  if (name.length < 2) return;
+  searchRequest?.abort();
+  const controller = new AbortController();
+  searchRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  get('matches').replaceChildren();
+  setText('status', 'Searching for ' + name + '…');
+  try {
+    const { results = [] } = await request(searchApi, { name, count:5, language:'en' }, controller.signal);
+    if (searchRequest !== controller) return;
+    if (!results.length) { setText('status', 'No cities found. Try a different spelling.'); return; }
+    if (results.length === 1) { load(results[0]); return; }
+    setText('status', 'Choose a city.');
+    get('matches').replaceChildren(...results.map(place => {
+      const button = node('button', cityName(place));
+      button.addEventListener('click', () => { get('matches').replaceChildren(); load(place); });
+      return button;
+    }));
+  } catch {
+    if (searchRequest === controller) setText('status', 'City search is unavailable. Try again.');
+  } finally { clearTimeout(timeout); }
+});
+for (const [id, value] of [['celsius','C'],['fahrenheit','F']]) {
+  get(id).addEventListener('click', () => { state.unit = value; render(); });
+}
+get('refresh').addEventListener('click', () => load());
+setInterval(() => { if (!document.hidden && !get('refresh').disabled) load(); }, 15 * 60 * 1000);
+load();
+</script>
+</body>
+</html>
